@@ -1,2 +1,10 @@
 # The workshop materials are a separate Git repository.
 /OBiWoW-2026-responsible-ai/
+
+# Generated plot outputs are derived data and should not be committed.
+/task2/*.png
+
+# Ignore Python bytecode caches and derived task3 outputs.
+__pycache__/
+/task3/CAS_GRCh38.tsv.gz
+/task3/CAS_unmapped.bed
