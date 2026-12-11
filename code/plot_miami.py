@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 
 import argparse
-import gzip
-import re
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -14,10 +12,6 @@ import pandas as pd
 CHROMOSOME_ORDER = list(range(1, 23)) + [23]
 CHROMOSOME_LABELS = {23: "X"}
 SIGNIFICANCE_P = 5e-8
-MAX_GENE_LABELS = 6
-MIN_PEAK_SEPARATION = 1_000_000
-GENE_NAME_PATTERN = re.compile(r'(?:^|;)\s*gene_name "([^"]+)"')
-GENE_TYPE_PATTERN = re.compile(r'(?:^|;)\s*gene_type "([^"]+)"')
 
 
 def load_gwas(path: Path) -> pd.DataFrame:
@@ -45,152 +39,6 @@ def load_gwas(path: Path) -> pd.DataFrame:
     data["chromosome"] = data["chromosome"].astype(int)
     data["minus_log10_p"] = -np.log10(data["p_value"].to_numpy())
     return data
-
-
-def chromosome_number(name: str) -> int | None:
-    label = name.removeprefix("chr")
-    if label == "X":
-        return 23
-    if label.isdecimal() and int(label) in CHROMOSOME_ORDER:
-        return int(label)
-    return None
-
-
-def load_protein_coding_genes(path: Path) -> dict[int, list[tuple[int, int, str]]]:
-    genes: dict[int, list[tuple[int, int, str]]] = {}
-    with gzip.open(path, "rt") as gtf:
-        for line_number, line in enumerate(gtf, start=1):
-            if line.startswith("#"):
-                continue
-            fields = line.rstrip("\n").split("\t")
-            if len(fields) != 9:
-                raise ValueError(f"Expected nine GTF columns on line {line_number}")
-            if fields[2] != "gene":
-                continue
-
-            gene_type = GENE_TYPE_PATTERN.search(fields[8])
-            if gene_type is None or gene_type.group(1) != "protein_coding":
-                continue
-            gene_name = GENE_NAME_PATTERN.search(fields[8])
-            if gene_name is None:
-                raise ValueError(f"Missing gene_name on GTF line {line_number}")
-
-            chromosome = chromosome_number(fields[0])
-            if chromosome is None:
-                continue
-            try:
-                start, end = int(fields[3]), int(fields[4])
-            except ValueError as error:
-                raise ValueError(
-                    f"Invalid gene coordinates on GTF line {line_number}"
-                ) from error
-            if start < 1 or end < start:
-                raise ValueError(f"Invalid gene interval on GTF line {line_number}")
-            genes.setdefault(chromosome, []).append(
-                (start, end, gene_name.group(1))
-            )
-
-    for chromosome_genes in genes.values():
-        chromosome_genes.sort(key=lambda gene: (gene[0], gene[1], gene[2]))
-    return genes
-
-
-def select_and_annotate_peaks(
-    data: pd.DataFrame,
-    genes_by_chromosome: dict[int, list[tuple[int, int, str]]],
-) -> list[dict[str, int | float | str]]:
-    ranked = data.sort_values(
-        ["p_value", "chromosome", "base_pair_location"], kind="stable"
-    )
-    selected: list[dict[str, int | float | str]] = []
-
-    for variant in ranked.itertuples(index=False):
-        chromosome = int(variant.chromosome)
-        position = int(variant.base_pair_location)
-        if any(
-            peak["chromosome"] == chromosome
-            and abs(peak["position"] - position) < MIN_PEAK_SEPARATION
-            for peak in selected
-        ):
-            continue
-
-        chromosome_genes = genes_by_chromosome.get(chromosome, [])
-        if not chromosome_genes:
-            raise ValueError(
-                f"No protein-coding genes found for chromosome {chromosome}"
-            )
-
-        def distance(gene: tuple[int, int, str]) -> int:
-            start, end, _ = gene
-            if position < start:
-                return start - position
-            if position > end:
-                return position - end
-            return 0
-
-        nearest_gene = min(
-            chromosome_genes,
-            key=lambda gene: (distance(gene), gene[2], gene[0]),
-        )
-        selected.append(
-            {
-                "chromosome": chromosome,
-                "position": position,
-                "minus_log10_p": float(variant.minus_log10_p),
-                "gene_name": nearest_gene[2],
-            }
-        )
-        if len(selected) == MAX_GENE_LABELS:
-            break
-
-    return selected
-
-
-def add_gene_labels(
-    axis,
-    peaks: list[dict[str, int | float | str]],
-    x_offsets: dict[int, int],
-    sign: int,
-) -> None:
-    visible_peaks = sorted(
-        (peak for peak in peaks if peak["chromosome"] in x_offsets),
-        key=lambda peak: (peak["chromosome"], peak["position"]),
-    )
-    for index, peak in enumerate(visible_peaks):
-        chromosome = int(peak["chromosome"])
-        position = int(peak["position"])
-        x = position + x_offsets[chromosome]
-        y = sign * float(peak["minus_log10_p"])
-        if sign > 0:
-            lane = 0.97 - index * 0.13
-            vertical_alignment = "top"
-            color = "#344f83"
-        else:
-            lane = 0.03 + index * 0.13
-            vertical_alignment = "bottom"
-            color = "#a74343"
-        chromosome_label = CHROMOSOME_LABELS.get(chromosome, str(chromosome))
-        axis.annotate(
-            f"{peak['gene_name']}\nchr{chromosome_label}:{position:,}",
-            xy=(x, y),
-            xycoords="data",
-            xytext=(x, lane),
-            textcoords=axis.get_xaxis_transform(),
-            ha="center",
-            va=vertical_alignment,
-            fontsize=7,
-            color="black",
-            bbox={
-                "boxstyle": "round,pad=0.25",
-                "facecolor": "white",
-                "edgecolor": color,
-                "linewidth": 0.7,
-                "alpha": 0.94,
-            },
-            arrowprops={"arrowstyle": "-", "color": color, "linewidth": 0.8},
-            annotation_clip=False,
-            zorder=5,
-        )
 
 
 def chromosome_offsets(
@@ -249,7 +97,6 @@ def plot_miami(
     ihd: pd.DataFrame,
     output_path: Path,
     chromosome: int | None = None,
-    gene_labels: dict[str, list[dict[str, int | float | str]]] | None = None,
 ) -> None:
     if chromosome is not None:
         cas = cas.loc[cas["chromosome"].eq(chromosome)].copy()
@@ -337,10 +184,6 @@ def plot_miami(
         axis.spines["top"].set_visible(False)
         axis.spines["right"].set_visible(False)
 
-    if gene_labels is not None:
-        add_gene_labels(top_axis, gene_labels["CAS"], x_offsets, sign=1)
-        add_gene_labels(bottom_axis, gene_labels["IHD"], x_offsets, sign=-1)
-
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
@@ -371,16 +214,6 @@ def parse_args() -> argparse.Namespace:
         default="miami_original",
         help="Filename prefix for the genome-wide and chromosome 19 plots",
     )
-    parser.add_argument(
-        "--gene-annotations",
-        type=Path,
-        help="GENCODE GTF used to select and label nearby protein-coding genes",
-    )
-    parser.add_argument(
-        "--genomewide-only",
-        action="store_true",
-        help="Create only the genome-wide plot",
-    )
     return parser.parse_args()
 
 
@@ -388,28 +221,14 @@ def main() -> None:
     args = parse_args()
     cas = load_gwas(args.cas)
     ihd = load_gwas(args.ihd)
-    gene_labels = None
-    if args.gene_annotations is not None:
-        genes = load_protein_coding_genes(args.gene_annotations)
-        gene_labels = {
-            "CAS": select_and_annotate_peaks(cas, genes),
-            "IHD": select_and_annotate_peaks(ihd, genes),
-        }
 
+    plot_miami(cas, ihd, args.output_dir / f"{args.output_prefix}.png")
     plot_miami(
         cas,
         ihd,
-        args.output_dir / f"{args.output_prefix}.png",
-        gene_labels=gene_labels,
+        args.output_dir / f"{args.output_prefix}_chr19.png",
+        chromosome=19,
     )
-    if not args.genomewide_only:
-        plot_miami(
-            cas,
-            ihd,
-            args.output_dir / f"{args.output_prefix}_chr19.png",
-            chromosome=19,
-            gene_labels=gene_labels,
-        )
 
 
 if __name__ == "__main__":
