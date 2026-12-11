@@ -46,3 +46,41 @@ Each record is treated as a single-base position, so this does not handle
 multi-base variant spans. Unmapped records are excluded from the converted
 TSV and plots. LiftOver results and plot comparisons should not be treated as
 full allele harmonization or proof that signals are equivalent across studies.
+
+## Gene labels for Miami plots
+
+Use the GRCh38 coordinates in `task3/CAS_GRCh38.tsv.gz` and
+`OBiWoW-2026-responsible-ai/data/gwas/IHD.tsv.gz`. Read protein-coding gene
+records from
+`OBiWoW-2026-responsible-ai/data/annotation/gencode.v50.primary_assembly.genes.gtf.gz`.
+GWAS chromosome and position columns use GRCh38; GTF chromosome names have a
+`chr` prefix and its start/end coordinates are 1-based and inclusive.
+
+For each study independently, label up to six variants with the lowest
+p-values. Starting from the lowest p-value, accept a variant only when it is
+at least 1 Mb from every already selected variant on the same chromosome;
+continue down the ranking until six variants have been selected or no
+candidates remain. There is no additional significance threshold for labels.
+For each selected variant, label the nearest protein-coding gene on the same
+chromosome. A position inside the gene interval has distance zero. Show the
+gene name and the variant's chromosome and position in a connected callout so
+the label can be matched to its peak. Apply labels to the genome-wide and
+chromosome 19 Miami plots.
+
+Save the annotated plots as `task4/miami_grch38_annotated.png` and
+`task4/miami_grch38_annotated_chr19.png`.
+
+### Assumptions and decisions
+
+- Peak selection is independent for CAS and IHD, and independently applied
+  within each plotted view (the chromosome 19 view selects among chromosome
+  19 variants only).
+- When p-values tie, rank by chromosome, then position, then original input
+  row. When equally near genes tie, use the alphabetically first gene name,
+  then the lowest start and end coordinates.
+- “Distance” is the absolute coordinate difference to the nearest gene
+  boundary when outside a gene; coordinates are not converted to interbase
+  gaps. The GTF's inclusive coordinates determine overlap.
+
+Gene proximity is descriptive and does not imply that a gene causes or
+mediates the association.
